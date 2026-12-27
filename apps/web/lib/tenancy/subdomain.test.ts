@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildGymBaseUrl, getSubdomainFromHost } from "./subdomain";
+import { buildGymBaseUrl, getSubdomainFromHost, isSharedHost } from "./subdomain";
 
 describe("getSubdomainFromHost", () => {
   it("returns null for localhost", () => {
@@ -43,6 +43,16 @@ describe("buildGymBaseUrl", () => {
     ).toBe("https://elite.myapp.com");
   });
 
+  it("stays on a vercel.app address, even with another root domain configured", () => {
+    expect(
+      buildGymBaseUrl({
+        currentHost: "gym-platform-eight.vercel.app",
+        subdomain: "elite",
+        configuredRootDomain: "myapp.com",
+      }),
+    ).toBe("https://gym-platform-eight.vercel.app");
+  });
+
   it("handles nip.io", () => {
     expect(
       buildGymBaseUrl({
@@ -50,5 +60,15 @@ describe("buildGymBaseUrl", () => {
         subdomain: "elite",
       }),
     ).toBe("http://elite.127.0.0.1.nip.io:3000");
+  });
+});
+
+describe("isSharedHost", () => {
+  it("is true only for vercel.app addresses", () => {
+    expect(isSharedHost("gym-platform-eight.vercel.app")).toBe(true);
+    expect(isSharedHost("elite.myapp.com")).toBe(false);
+    expect(isSharedHost("vercel.app.myapp.com")).toBe(false);
+    expect(isSharedHost("localhost:3000")).toBe(false);
+    expect(isSharedHost(null)).toBe(false);
   });
 });

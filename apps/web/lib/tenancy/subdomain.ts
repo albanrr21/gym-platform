@@ -41,6 +41,11 @@ function getConfiguredRootDomain() {
   return stripPort(normalizeHost(raw));
 }
 
+// *.vercel.app addresses can't have gym subdomains, so every gym shares the one address there.
+export function isSharedHost(host: string | null | undefined) {
+  return Boolean(host) && stripPort(host!).endsWith(".vercel.app");
+}
+
 export function getSubdomainFromHost(hostHeader: string | null | undefined) {
   const rawHost = hostHeader ? normalizeHost(hostHeader) : "";
   const hostname = stripPort(rawHost);
@@ -139,6 +144,10 @@ export function buildGymBaseUrl({
   if (isIpv4Address(hostname)) {
     return `http://${tenant}.${hostname}.nip.io${portSuffix}`;
   }
+
+  // Stay on this address, whatever the configured root domain is: the login
+  // sends session tokens to the URL built here.
+  if (isSharedHost(hostname)) return `https://${hostname}${portSuffix}`;
 
   const normalizedConfiguredRoot = configuredRootDomain
     ? normalizeRootDomain(configuredRootDomain, tenant)

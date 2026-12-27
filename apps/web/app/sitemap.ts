@@ -3,7 +3,7 @@ import type { MetadataRoute } from "next";
 export default function sitemap(): MetadataRoute.Sitemap {
   return [
     {
-      url: "https://alban-rrahmani.me/login",
+      url: "https://gym-platform-eight.vercel.app/login",
       lastModified: new Date(),
     },
   ];

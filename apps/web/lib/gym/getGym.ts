@@ -1,26 +1,49 @@
 import { createClient } from "@/lib/supabase/server";
 import { headers } from "next/headers";
-import { getSubdomainFromHost } from "@/lib/tenancy/subdomain";
+import { getSubdomainFromHost, isSharedHost } from "@/lib/tenancy/subdomain";
 import util from "util";
 
-export async function getGym() {
+// `requested`: the gym named in a sign-up link (/register?gym=elite), used only
+// on an address without gym subdomains.
+export async function getGym(requested?: string) {
   const headersList = await headers();
   const headerSubdomain = headersList.get("x-gym-subdomain");
   const host =
     headersList.get("x-forwarded-host") ?? headersList.get("host") ?? "";
   const subdomain = headerSubdomain ?? getSubdomainFromHost(host);
 
-
-
-  if (!subdomain) return null;
+  const shared = !subdomain && isSharedHost(host);
+  if (!subdomain && !shared) return null;
 
   const supabase = await createClient();
 
   try {
+    let column = "subdomain";
+    let value = subdomain ?? requested ?? null;
+
+    if (!value) {
+      // No gym in the address: use the signed-in user's own gym.
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) return null;
+
+      const { data: profile } = await supabase
+        .from("users")
+        .select("gym_id")
+        .eq("id", user.id)
+        .single();
+
+      column = "id";
+      value = profile?.gym_id ?? null;
+    }
+
+    if (!value) return null;
+
     const { data: gym, error } = await supabase
       .from("gyms")
       .select("*")
-      .eq("subdomain", subdomain)
+      .eq(column, value)
       .single();
 
     if (error) {

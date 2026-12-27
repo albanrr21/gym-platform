@@ -1,81 +1,59 @@
-# Gym Platform (Multi-tenant)
+# Gym Platform
 
-Next.js + Supabase gym platform with subdomain-based tenancy (e.g. `elite.localhost:3000`).
+A web app for gyms, where many gyms share one app. Each gym has its own name, colors, members and rankings.
+
+**Live:** https://gym-platform-eight.vercel.app (The database is switched off, so sign-in doesn't work at the moment.)
+
+![Gym Platform homepage with the headline "Train smarter. Track everything."](docs/home.jpg)
 
 ## What it does
 
-- **Multi-tenant architecture** — each gym runs on its own subdomain with data isolation via RLS
-- **Auth** — register/login scoped to a gym, cross-subdomain session handoff via secure POST-redirect
-- **Workout logging** — exercises with set-level tracking (weight, reps, RPE), exercise search via RapidAPI with info modals, GIF demonstrations, and previous set history
-- **Dashboard** — stat cards, quick actions, recent workouts, and responsive navigation
-- **Progress analytics** — recharts-powered total volume, workouts/week chart, strength trend graph, top exercises, best lifts
-- **Leaderboard** — volume + consistency rankings across gym members with real-time updates
-- **AI performance report** — streaming OpenAI response for fatigue assessment, plateau detection, and progression suggestions
-- **AI demo chat** — multi-turn chat with workout/nutrition/admin system prompts and prompt injection safeguards
-- **Saved Exercises** — save, search, and manage your favorite exercises
-- **Profile Management** — edit display name, change password, and view gym details
+- **Workout log:** weight, reps and effort (RPE) for every set, with exercise search and GIFs
+- **Progress:** charts for volume, workouts per week and strength
+- **Leaderboard:** members of the same gym, ranked by volume and consistency
+- **AI report:** an AI model reads the training history and points out fatigue, stalled lifts and next steps
+- **AI chat:** training, nutrition and gym admin modes
+- **Many gyms:** on a custom domain, each gym gets its own subdomain
 
-## Local setup
+## What I built
 
-### 1) Install
+I designed and built the whole app on my own: the pages, the API, the database, the login across gym subdomains and the AI features.
+
+## Built with
+
+Next.js, React, TypeScript, Tailwind CSS, Supabase, OpenAI, Recharts, Turborepo and Vitest.
+
+## Run it
+
+Needs Node.js 20 or newer, pnpm 9 and a Supabase project.
 
 ```bash
 pnpm install
-```
-
-### 2) Environment variables
-
-Copy `apps/web/.env.example` to `apps/web/.env.local` and fill:
-
-- `NEXT_PUBLIC_SUPABASE_URL` - Supabase Project URL
-- `NEXT_PUBLIC_SUPABASE_ANON_KEY` - Supabase anon key
-- `SUPABASE_SERVICE_ROLE_KEY` - Supabase service role key (server-only)
-- `OPENAI_API_KEY` - OpenAI API key
-- `RAPIDAPI_KEY` - RapidAPI key for ExerciseDB
-- `ROOT_DOMAIN` / `NEXT_PUBLIC_ROOT_DOMAIN` - Root domain for subdomain routing (leave blank for local dev)
-
-### 3) Run
-
-```bash
+cp apps/web/.env.example apps/web/.env.local   # then fill in your keys
 pnpm dev
 ```
 
-Open:
+Open http://localhost:3000, or http://elite.localhost:3000 for a gym called "elite".
 
-- Main app: `http://localhost:3000`
-- Tenant app (example): `http://elite.localhost:3000`
+For the database, run the files in `supabase/migrations/` in the Supabase SQL editor, in number order, then `supabase/seed.sql` for two sample gyms.
 
-## Screenshots
+Database files 7 to 9 are missing at the moment. Without them, a new setup has no tables for saved exercises and workout templates.
 
-*(Screenshots placeholder - to be added)*
+Checks: `pnpm test`, `pnpm lint`, `pnpm type-check` and `pnpm build`.
 
-## Architecture
+<details>
+<summary>Settings and gym addresses</summary>
 
-See the [System Architecture Diagram](docs/architecture.html) for an overview of the system design and component interactions.
+| Variable | What it is |
+|---|---|
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase public key |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service key, only for the server |
+| `OPENAI_API_KEY` | For the AI report and chat |
+| `RAPIDAPI_KEY` | For the exercise search (ExerciseDB) |
+| `ROOT_DOMAIN`, `NEXT_PUBLIC_ROOT_DOMAIN` | Your own domain. Leave blank locally and on `*.vercel.app` |
 
-## Database notes (Supabase)
+- **On your own domain or localhost**, each gym has a subdomain, such as `elite.example.com`.
+- **On `*.vercel.app`**, subdomains aren't possible. Members use the gym of their account, and sign up with a link such as `/register?gym=elite`.
 
-- Migrations live in `supabase/migrations/`
-- Core tables: `gyms`, `users`, `workouts`, `exercises`, `sets`, `ai_reports`, `leaderboard_snapshots`, `saved_exercises`
-- Workout logging uses an RPC function `log_workout_with_sets` (transactional insert of workout + exercises + sets)
-- RLS enforces gym-level data isolation on all tables
-
-## Live Deployment
-
-- **Live URL:** `https://alban-rrahmani.me/login`
-- **Tenant URL:** `https://elite.alban-rrahmani.me/dashboard`
-
-## CI secrets
-
-GitHub Actions expects these repository secrets:
-
-- `NEXT_PUBLIC_SUPABASE_URL`
-- `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-- `SUPABASE_SERVICE_ROLE_KEY`
-- `OPENAI_API_KEY`
-- `RAPIDAPI_KEY`
-- `ROOT_DOMAIN`
-
-## Test Credentials
-
-For academic submission or testing, use an account provisioned in Supabase or register a new tenant user locally.
+</details>
