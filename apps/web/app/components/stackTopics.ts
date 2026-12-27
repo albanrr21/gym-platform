@@ -29,7 +29,7 @@ export const STACK_SECTORS: StackSector[] = [
         name: "React",
         summary:
           "UI library built from components and state. Hooks like useState, useReducer and useEffect manage data and side effects.",
-        inThisRepo: "components/cart.jsx uses useReducer + useEffect.",
+        inThisRepo: "app/components/StackChecklist.tsx uses useReducer + useEffect.",
       },
       {
         id: "tailwind",
