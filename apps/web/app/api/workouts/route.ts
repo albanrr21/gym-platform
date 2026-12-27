@@ -1,26 +1,8 @@
 import { createClient } from "@/lib/supabase/server";
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { invalidateWorkoutCaches } from "@/lib/cache/tags";
 
-interface WorkoutSetInput {
-  weight_kg: number;
-  reps: number;
-  rpe: number | null;
-  completed: boolean;
-}
-
-interface WorkoutExerciseInput {
-  name: string;
-  sets: WorkoutSetInput[];
-}
-
-interface WorkoutPayload {
-  gym_id: string;
-  notes: string | null;
-  exercises: WorkoutExerciseInput[];
-}
-
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_EXERCISES = 30;
 const MAX_SETS_PER_EXERCISE = 20;
 const MAX_NOTES_LENGTH = 2000;
@@ -31,163 +13,76 @@ const RPC_VALIDATION_ERROR_CODES = new Set([
   "P0001",
 ]);
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+const WorkoutSetSchema = z.object({
+  weight_kg: z
+    .number({ error: "has invalid weight_kg" })
+    .min(0, { error: "has invalid weight_kg" })
+    .max(2000, { error: "has invalid weight_kg" }),
+  reps: z
+    .number({ error: "has invalid reps" })
+    .int({ error: "has invalid reps" })
+    .min(0, { error: "has invalid reps" })
+    .max(1000, { error: "has invalid reps" }),
+  rpe: z
+    .number({ error: "has invalid rpe" })
+    .min(1, { error: "has invalid rpe" })
+    .max(10, { error: "has invalid rpe" })
+    .nullish()
+    .transform((value) => value ?? null),
+  completed: z.boolean({ error: "must include completed as true/false" }),
+});
 
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
+const WorkoutExerciseSchema = z.object({
+  name: z
+    .string({ error: "must have a name" })
+    .trim()
+    .min(1, { error: "must have a name" })
+    .max(120, { error: "name is too long" }),
+  sets: z
+    .array(WorkoutSetSchema, { error: "must contain at least one set" })
+    .min(1, { error: "must contain at least one set" })
+    .max(MAX_SETS_PER_EXERCISE, {
+      error: `has too many sets (max ${MAX_SETS_PER_EXERCISE})`,
+    }),
+});
 
-function parseWorkoutPayload(
-  payload: unknown,
-): { ok: true; data: WorkoutPayload } | { ok: false; error: string } {
-  if (!isRecord(payload)) {
-    return { ok: false, error: "Invalid payload" };
-  }
-
-  const rawGymId = payload.gym_id;
-  if (typeof rawGymId !== "string" || !UUID_PATTERN.test(rawGymId)) {
-    return { ok: false, error: "A valid gym_id is required" };
-  }
-
-  const rawNotes = payload.notes;
-  let notes: string | null = null;
-  if (typeof rawNotes === "string") {
-    notes = rawNotes.trim();
-    if (notes.length > MAX_NOTES_LENGTH) {
-      return {
-        ok: false,
+const WorkoutPayloadSchema = z.object(
+  {
+    gym_id: z.uuid({ error: "A valid gym_id is required" }),
+    notes: z
+      .string({ error: "Notes must be a string or null" })
+      .trim()
+      .max(MAX_NOTES_LENGTH, {
         error: `Notes are too long (max ${MAX_NOTES_LENGTH} characters)`,
-      };
-    }
-  } else if (rawNotes !== undefined && rawNotes !== null) {
-    return { ok: false, error: "Notes must be a string or null" };
+      })
+      .nullish()
+      .transform((value) => value ?? null),
+    exercises: z
+      .array(WorkoutExerciseSchema, {
+        error: "At least one exercise is required",
+      })
+      .min(1, { error: "At least one exercise is required" })
+      .max(MAX_EXERCISES, { error: `Too many exercises (max ${MAX_EXERCISES})` }),
+  },
+  { error: "Invalid payload" },
+);
+
+// Prefixes nested issues with their position, e.g. "Exercise 2, set 3 has invalid reps".
+function formatIssue(issue: z.core.$ZodIssue) {
+  const [root, exerciseIndex, child, setIndex] = issue.path;
+  if (root !== "exercises" || typeof exerciseIndex !== "number") {
+    return issue.message;
   }
-
-  const rawExercises = payload.exercises;
-  if (!Array.isArray(rawExercises) || rawExercises.length === 0) {
-    return { ok: false, error: "At least one exercise is required" };
+  const exerciseLabel = `Exercise ${exerciseIndex + 1}`;
+  if (child === "sets" && typeof setIndex === "number") {
+    const setLabel = `${exerciseLabel}, set ${setIndex + 1}`;
+    return issue.path.length > 4
+      ? `${setLabel} ${issue.message}`
+      : `${setLabel} is invalid`;
   }
-  if (rawExercises.length > MAX_EXERCISES) {
-    return { ok: false, error: `Too many exercises (max ${MAX_EXERCISES})` };
-  }
-
-  const exercises: WorkoutExerciseInput[] = [];
-
-  for (
-    let exerciseIndex = 0;
-    exerciseIndex < rawExercises.length;
-    exerciseIndex++
-  ) {
-    const rawExercise = rawExercises[exerciseIndex];
-    if (!isRecord(rawExercise)) {
-      return { ok: false, error: `Exercise ${exerciseIndex + 1} is invalid` };
-    }
-
-    const rawName = rawExercise.name;
-    const name = typeof rawName === "string" ? rawName.trim() : "";
-    if (!name) {
-      return {
-        ok: false,
-        error: `Exercise ${exerciseIndex + 1} must have a name`,
-      };
-    }
-    if (name.length > 120) {
-      return {
-        ok: false,
-        error: `Exercise ${exerciseIndex + 1} name is too long`,
-      };
-    }
-
-    const rawSets = rawExercise.sets;
-    if (!Array.isArray(rawSets) || rawSets.length === 0) {
-      return {
-        ok: false,
-        error: `Exercise ${exerciseIndex + 1} must contain at least one set`,
-      };
-    }
-    if (rawSets.length > MAX_SETS_PER_EXERCISE) {
-      return {
-        ok: false,
-        error: `Exercise ${exerciseIndex + 1} has too many sets (max ${MAX_SETS_PER_EXERCISE})`,
-      };
-    }
-
-    const sets: WorkoutSetInput[] = [];
-
-    for (let setIndex = 0; setIndex < rawSets.length; setIndex++) {
-      const rawSet = rawSets[setIndex];
-      if (!isRecord(rawSet)) {
-        return {
-          ok: false,
-          error: `Exercise ${exerciseIndex + 1}, set ${setIndex + 1} is invalid`,
-        };
-      }
-
-      const weight = rawSet.weight_kg;
-      if (!isFiniteNumber(weight) || weight < 0 || weight > 2000) {
-        return {
-          ok: false,
-          error: `Exercise ${exerciseIndex + 1}, set ${setIndex + 1} has invalid weight_kg`,
-        };
-      }
-
-      const reps = rawSet.reps;
-      if (
-        !isFiniteNumber(reps) ||
-        !Number.isInteger(reps) ||
-        reps < 0 ||
-        reps > 1000
-      ) {
-        return {
-          ok: false,
-          error: `Exercise ${exerciseIndex + 1}, set ${setIndex + 1} has invalid reps`,
-        };
-      }
-
-      const completed = rawSet.completed;
-      if (typeof completed !== "boolean") {
-        return {
-          ok: false,
-          error: `Exercise ${exerciseIndex + 1}, set ${setIndex + 1} must include completed as true/false`,
-        };
-      }
-
-      const rawRpe = rawSet.rpe;
-      let rpe: number | null = null;
-      if (rawRpe !== undefined && rawRpe !== null) {
-        if (!isFiniteNumber(rawRpe) || rawRpe < 1 || rawRpe > 10) {
-          return {
-            ok: false,
-            error: `Exercise ${exerciseIndex + 1}, set ${setIndex + 1} has invalid rpe`,
-          };
-        }
-        rpe = rawRpe;
-      }
-
-      sets.push({
-        weight_kg: weight,
-        reps,
-        rpe,
-        completed,
-      });
-    }
-
-    exercises.push({
-      name,
-      sets,
-    });
-  }
-
-  return {
-    ok: true,
-    data: {
-      gym_id: rawGymId,
-      notes,
-      exercises,
-    },
-  };
+  return issue.path.length > 2
+    ? `${exerciseLabel} ${issue.message}`
+    : `${exerciseLabel} is invalid`;
 }
 
 export async function POST(request: NextRequest) {
@@ -208,9 +103,13 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const parsedPayload = parseWorkoutPayload(payload);
-  if (!parsedPayload.ok) {
-    return NextResponse.json({ error: parsedPayload.error }, { status: 400 });
+  const parsedPayload = WorkoutPayloadSchema.safeParse(payload);
+  if (!parsedPayload.success) {
+    const issue = parsedPayload.error.issues[0];
+    return NextResponse.json(
+      { error: issue ? formatIssue(issue) : "Invalid payload" },
+      { status: 400 },
+    );
   }
   const parsedData = parsedPayload.data;
 
@@ -259,6 +158,8 @@ export async function POST(request: NextRequest) {
       : 500;
     return NextResponse.json({ error: workoutError.message }, { status });
   }
+
+  invalidateWorkoutCaches(user.id, profile.gym_id);
 
   return NextResponse.json({ workout: { id: workoutId } });
 }

@@ -1,7 +1,9 @@
 import { createClient } from "@/lib/supabase/server";
 import { NextResponse } from "next/server";
+import { unstable_cache } from "next/cache";
 import { getGym } from "@/lib/gym/getGym";
-import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { CACHE_TTL_SECONDS, leaderboardTag } from "@/lib/cache/tags";
 
 function pickOne<T>(value: T | T[] | null | undefined): T | null {
   if (!value) return null;
@@ -31,30 +33,17 @@ type LeaderboardWorkoutRow = {
   logged_at: string;
 };
 
-type LeaderboardEntry = {
+type RankedEntry = {
   userId: string;
   name: string;
   value: number;
-  isCurrentUser: boolean;
   rank: number;
 };
 
-function createAdminClient() {
-  return createSupabaseClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    {
-      auth: {
-        autoRefreshToken: false,
-        persistSession: false,
-      },
-    },
-  );
-}
+type LeaderboardEntry = RankedEntry & { isCurrentUser: boolean };
 
 export async function GET() {
   const supabase = await createClient();
-  const adminSupabase = createAdminClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
@@ -65,20 +54,56 @@ export async function GET() {
   if (!gym)
     return NextResponse.json({ error: "No gym found" }, { status: 400 });
 
+  // The month is part of the cache key so the consistency board resets on the 1st.
+  const month = new Date().toISOString().slice(0, 7);
+  const getCachedRankings = unstable_cache(computeRankings, ["leaderboard"], {
+    tags: [leaderboardTag(gym.id)],
+    revalidate: CACHE_TTL_SECONDS,
+  });
+  const { volumeAll, consistencyAll } = await getCachedRankings(gym.id, month);
+
+  // Rankings are shared per gym; mark the current user per request.
+  const mark = (entry: RankedEntry): LeaderboardEntry => ({
+    ...entry,
+    isCurrentUser: entry.userId === user.id,
+  });
+  const volumeCurrentUser = volumeAll.find((e) => e.userId === user.id);
+  const consistencyCurrentUser = consistencyAll.find(
+    (e) => e.userId === user.id,
+  );
+
+  return NextResponse.json({
+    volume: volumeAll.slice(0, 10).map(mark),
+    consistency: consistencyAll.slice(0, 10).map(mark),
+    volumeCurrentUser: volumeCurrentUser ? mark(volumeCurrentUser) : null,
+    consistencyCurrentUser: consistencyCurrentUser
+      ? mark(consistencyCurrentUser)
+      : null,
+    gymName: gym.name,
+  });
+}
+
+async function computeRankings(
+  gymId: string,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- only feeds the cache key
+  _month: string,
+): Promise<{ volumeAll: RankedEntry[]; consistencyAll: RankedEntry[] }> {
+  const adminSupabase = createAdminClient();
+
   // Get all members in this gym
   const { data: members } = await adminSupabase
     .from("users")
     .select("id, full_name")
-    .eq("gym_id", gym.id)
+    .eq("gym_id", gymId)
     .eq("role", "member");
 
   if (!members?.length) {
-    return NextResponse.json({ volume: [], consistency: [] });
+    return { volumeAll: [], consistencyAll: [] };
   }
 
   const memberIds = members.map((m) => m.id);
 
-  // Get all completed sets for this gym
+  // Completed sets for this gym's workouts
   const { data: setsData } = await adminSupabase
     .from("sets")
     .select(
@@ -86,13 +111,14 @@ export async function GET() {
       weight_kg,
       reps,
       completed,
-      exercises (
+      exercises!inner (
         workout_id,
-        workouts ( user_id, logged_at, gym_id )
+        workouts!inner ( user_id, logged_at, gym_id )
       )
     `,
     )
-    .eq("completed", true);
+    .eq("completed", true)
+    .eq("exercises.workouts.gym_id", gymId);
 
   // Filter to this gym's members only
   const typedSets = (setsData ?? []) as LeaderboardSetRow[];
@@ -102,14 +128,14 @@ export async function GET() {
     const uid = workout?.user_id ?? null;
     const gid = workout?.gym_id ?? null;
     if (typeof uid !== "string") return false;
-    return memberIds.includes(uid) && gid === gym.id;
+    return memberIds.includes(uid) && gid === gymId;
   });
 
   // Get all workouts for this gym
   const { data: workoutsData } = await adminSupabase
     .from("workouts")
     .select("user_id, logged_at")
-    .eq("gym_id", gym.id)
+    .eq("gym_id", gymId)
     .in("user_id", memberIds);
   const typedWorkouts = (workoutsData ?? []) as LeaderboardWorkoutRow[];
 
@@ -139,40 +165,15 @@ export async function GET() {
   const getMemberName = (id: string) =>
     members.find((m) => m.id === id)?.full_name || "Unknown";
 
-  const volumeAll: LeaderboardEntry[] = Object.entries(volumeMap)
-    .map(([userId, volume]) => ({
-      userId,
-      name: getMemberName(userId),
-      value: Math.round(volume),
-      isCurrentUser: userId === user.id,
-      rank: 0,
-    }))
-    .sort((a, b) => b.value - a.value)
-    .map((entry, i) => ({ ...entry, rank: i + 1 }));
+  const rank = (map: Record<string, number>): RankedEntry[] =>
+    Object.entries(map)
+      .map(([userId, value]) => ({
+        userId,
+        name: getMemberName(userId),
+        value: Math.round(value),
+      }))
+      .sort((a, b) => b.value - a.value)
+      .map((entry, i) => ({ ...entry, rank: i + 1 }));
 
-  const consistencyAll: LeaderboardEntry[] = Object.entries(consistencyMap)
-    .map(([userId, count]) => ({
-      userId,
-      name: getMemberName(userId),
-      value: count,
-      isCurrentUser: userId === user.id,
-      rank: 0,
-    }))
-    .sort((a, b) => b.value - a.value)
-    .map((entry, i) => ({ ...entry, rank: i + 1 }));
-
-  const volumeLeaderboard = volumeAll.slice(0, 10);
-  const consistencyLeaderboard = consistencyAll.slice(0, 10);
-  const volumeCurrentUser = volumeAll.find((entry) => entry.userId === user.id);
-  const consistencyCurrentUser = consistencyAll.find(
-    (entry) => entry.userId === user.id,
-  );
-
-  return NextResponse.json({
-    volume: volumeLeaderboard,
-    consistency: consistencyLeaderboard,
-    volumeCurrentUser: volumeCurrentUser ?? null,
-    consistencyCurrentUser: consistencyCurrentUser ?? null,
-    gymName: gym.name,
-  });
+  return { volumeAll: rank(volumeMap), consistencyAll: rank(consistencyMap) };
 }

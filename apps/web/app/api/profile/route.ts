@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { NextRequest, NextResponse } from "next/server";
+import { invalidateLeaderboard } from "@/lib/cache/tags";
 
 export async function PATCH(request: NextRequest) {
   const supabase = await createClient();
@@ -21,14 +22,19 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from("users")
     .update({ full_name: fullName })
-    .eq("id", user.id);
+    .eq("id", user.id)
+    .select("gym_id")
+    .single();
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 400 });
   }
+
+  // Names are baked into the cached leaderboard.
+  if (updated?.gym_id) invalidateLeaderboard(updated.gym_id);
 
   return NextResponse.json({ ok: true });
 }

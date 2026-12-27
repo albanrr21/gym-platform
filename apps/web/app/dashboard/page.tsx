@@ -84,19 +84,24 @@ export default async function DashboardPage() {
 
   if (!user) redirect("/login");
 
-  const gym = await getGym();
-  if (!gym) redirect("/login");
+  const monthStart = new Date();
+  monthStart.setDate(1);
+  monthStart.setHours(0, 0, 0, 0);
 
-  const { data: profile } = await supabase
-    .from("users")
-    .select("full_name")
-    .eq("id", user.id)
-    .single();
-
-  const { data: workouts } = await supabase
-    .from("workouts")
-    .select(
-      `
+  const [
+    gym,
+    { data: profile },
+    { data: workouts },
+    { data: monthWorkouts },
+    { data: workoutDates },
+    { data: prSource },
+  ] = await Promise.all([
+    getGym(),
+    supabase.from("users").select("full_name").eq("id", user.id).single(),
+    supabase
+      .from("workouts")
+      .select(
+        `
       id,
       notes,
       logged_at,
@@ -106,19 +111,14 @@ export default async function DashboardPage() {
         sets ( id, set_number, weight_kg, reps, rpe, completed )
       )
     `,
-    )
-    .eq("user_id", user.id)
-    .order("logged_at", { ascending: false })
-    .limit(5);
-
-  const monthStart = new Date();
-  monthStart.setDate(1);
-  monthStart.setHours(0, 0, 0, 0);
-
-  const { data: monthWorkouts } = await supabase
-    .from("workouts")
-    .select(
-      `
+      )
+      .eq("user_id", user.id)
+      .order("logged_at", { ascending: false })
+      .limit(5),
+    supabase
+      .from("workouts")
+      .select(
+        `
       id,
       logged_at,
       exercises (
@@ -127,22 +127,23 @@ export default async function DashboardPage() {
         sets ( id, set_number, weight_kg, reps, rpe, completed )
       )
     `,
-    )
-    .eq("user_id", user.id)
-    .gte("logged_at", monthStart.toISOString());
+      )
+      .eq("user_id", user.id)
+      .gte("logged_at", monthStart.toISOString()),
+    supabase
+      .from("workouts")
+      .select("logged_at")
+      .eq("user_id", user.id)
+      .order("logged_at", { ascending: false })
+      .limit(365),
+    supabase
+      .from("workouts")
+      .select("logged_at, exercises(name, sets(weight_kg, reps, completed))")
+      .eq("user_id", user.id)
+      .limit(365),
+  ]);
 
-  const { data: workoutDates } = await supabase
-    .from("workouts")
-    .select("logged_at")
-    .eq("user_id", user.id)
-    .order("logged_at", { ascending: false })
-    .limit(365);
-
-  const { data: prSource } = await supabase
-    .from("workouts")
-    .select("logged_at, exercises(name, sets(weight_kg, reps, completed))")
-    .eq("user_id", user.id)
-    .limit(365);
+  if (!gym) redirect("/login");
 
   const recentPrs = computeRecentPrs(
     (prSource ?? []) as PrWorkoutRow[],

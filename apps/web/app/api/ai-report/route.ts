@@ -2,7 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { NextResponse } from "next/server";
 import OpenAI from "openai";
 import { aggregateWorkoutData } from "@/lib/ai/aggregateWorkoutData";
-import { checkRateLimit } from "@/lib/rateLimit";
+import { checkRateLimit, getRetryAfterSeconds } from "@/lib/rateLimit";
 
 export async function POST() {
   const supabase = await createClient();
@@ -11,10 +11,14 @@ export async function POST() {
   } = await supabase.auth.getUser();
   if (!user)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!checkRateLimit(`ai-report:${user.id}`, 3, 60 * 60_000)) {
+  const rateKey = `ai-report:${user.id}`;
+  if (!checkRateLimit(rateKey, 3, 60 * 60_000)) {
     return NextResponse.json(
       { error: "Rate limit exceeded. Try again later." },
-      { status: 429 },
+      {
+        status: 429,
+        headers: { "Retry-After": String(getRetryAfterSeconds(rateKey)) },
+      },
     );
   }
 

@@ -17,6 +17,18 @@ type WorkoutRow = {
 
 const PAGE_SIZE = 20;
 
+// Reads a YYYY-MM-DD param as a local-time boundary of that day, matching how
+// the cards below format logged_at. Anything else is ignored rather than
+// crashing the page with an invalid Date.
+function parseDayParam(value: unknown, boundary: "start" | "end") {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return null;
+  }
+  const time = boundary === "start" ? "00:00:00.000" : "23:59:59.999";
+  const date = new Date(`${value}T${time}`);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 export default async function HistoryPage({
   searchParams,
 }: {
@@ -31,8 +43,10 @@ export default async function HistoryPage({
   const params = await Promise.resolve(searchParams ?? {});
   const pageRaw = typeof params.page === "string" ? Number(params.page) : 1;
   const page = Number.isFinite(pageRaw) && pageRaw > 0 ? Math.floor(pageRaw) : 1;
-  const dateFrom = typeof params.from === "string" ? params.from : "";
-  const dateTo = typeof params.to === "string" ? params.to : "";
+  const fromDate = parseDayParam(params.from, "start");
+  const toDate = parseDayParam(params.to, "end");
+  const dateFrom = fromDate ? (params.from as string) : "";
+  const dateTo = toDate ? (params.to as string) : "";
   const exerciseQuery = typeof params.exercise === "string" ? params.exercise : "";
 
   let query = supabase
@@ -42,13 +56,11 @@ export default async function HistoryPage({
     .order("logged_at", { ascending: false })
     .limit(500);
 
-  if (dateFrom) {
-    query = query.gte("logged_at", new Date(dateFrom).toISOString());
+  if (fromDate) {
+    query = query.gte("logged_at", fromDate.toISOString());
   }
-  if (dateTo) {
-    const end = new Date(dateTo);
-    end.setHours(23, 59, 59, 999);
-    query = query.lte("logged_at", end.toISOString());
+  if (toDate) {
+    query = query.lte("logged_at", toDate.toISOString());
   }
 
   const { data, error } = await query;

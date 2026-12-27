@@ -1,5 +1,8 @@
 import { createClient } from "@/lib/supabase/server";
 import { NextResponse } from "next/server";
+import { unstable_cache } from "next/cache";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { analyticsTag, CACHE_TTL_SECONDS } from "@/lib/cache/tags";
 
 function pickOne<T>(value: T | T[] | null | undefined): T | null {
   if (!value) return null;
@@ -44,13 +47,29 @@ export async function GET() {
   if (!user)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
+  // The day is part of the cache key so date-relative fields (weekly buckets) roll over.
+  const today = new Date().toISOString().slice(0, 10);
+  const getCachedAnalytics = unstable_cache(computeAnalytics, ["analytics"], {
+    tags: [analyticsTag(user.id)],
+    revalidate: CACHE_TTL_SECONDS,
+  });
+
+  return NextResponse.json(await getCachedAnalytics(user.id, today));
+}
+
+// Runs with the service-role client (no cookies inside unstable_cache),
+// so every query below must be scoped to `userId` explicitly.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- `_day` only feeds the cache key
+async function computeAnalytics(userId: string, _day: string) {
+  const supabase = createAdminClient();
+
   // Total workouts
   const { count: totalWorkouts } = await supabase
     .from("workouts")
     .select("*", { count: "exact", head: true })
-    .eq("user_id", user.id);
+    .eq("user_id", userId);
 
-  // All sets with exercise info for volume calculations
+  // This user's completed sets with exercise info for volume calculations
   const { data: setsData } = await supabase
     .from("sets")
     .select(
@@ -58,21 +77,21 @@ export async function GET() {
       weight_kg,
       reps,
       completed,
-      exercises (
+      exercises!inner (
         name,
         workout_id,
-        workouts ( logged_at, user_id )
+        workouts!inner ( logged_at, user_id )
       )
     `,
     )
-    .eq("completed", true);
+    .eq("completed", true)
+    .eq("exercises.workouts.user_id", userId);
 
-  // Filter to only this user's sets
   const typedSets = (setsData ?? []) as AnalyticsSetRow[];
   const userSets = typedSets.filter((s) => {
     const exercise = pickOne<AnalyticsEmbeddedExercise>(s.exercises);
     const workout = pickOne<AnalyticsEmbeddedWorkout>(exercise?.workouts);
-    return workout?.user_id === user.id;
+    return workout?.user_id === userId;
   });
 
   // Total volume (kg)
@@ -102,7 +121,7 @@ export async function GET() {
   const { data: allWorkouts } = await supabase
     .from("workouts")
     .select("logged_at")
-    .eq("user_id", user.id)
+    .eq("user_id", userId)
     .gte("logged_at", last56DaysIso);
 
   const workoutDates = (allWorkouts ?? [])
@@ -147,7 +166,7 @@ export async function GET() {
         )
       `,
       )
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .order("logged_at", { ascending: true })
       .limit(20);
 
@@ -191,7 +210,7 @@ export async function GET() {
     .slice(0, 5)
     .map(([name, weight]) => ({ name, weight }));
 
-  return NextResponse.json({
+  return {
     totalWorkouts: totalWorkouts || 0,
     totalVolume: Math.round(totalVolume),
     topExercises,
@@ -199,5 +218,5 @@ export async function GET() {
     strengthTrend,
     topExerciseName: topExercises[0]?.name || null,
     bestLifts: topBestLifts,
-  });
+  };
 }

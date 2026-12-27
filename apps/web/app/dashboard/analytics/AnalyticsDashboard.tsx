@@ -1,21 +1,30 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { fetchJson } from "@/lib/http/fetchJson";
 import AnalyticsSkeleton from "./AnalyticsSkeleton";
 import { useThemeColor } from "@/lib/theme/useThemeColor";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+
+// recharts is heavy; both charts share one lazily loaded chunk.
+const WorkoutsPerWeekChart = lazy(() =>
+  import("./AnalyticsCharts").then((m) => ({ default: m.WorkoutsPerWeekChart })),
+);
+const StrengthTrendChart = lazy(() =>
+  import("./AnalyticsCharts").then((m) => ({ default: m.StrengthTrendChart })),
+);
+
+function ChartSpinner() {
+  return (
+    <div className="flex h-full w-full items-center justify-center">
+      <div
+        role="status"
+        aria-label="Loading chart"
+        className="h-6 w-6 animate-spin rounded-full border-2 border-gray-300 border-t-black"
+      />
+    </div>
+  );
+}
 
 interface AnalyticsData {
   totalWorkouts: number;
@@ -100,27 +109,9 @@ export default function AnalyticsDashboard() {
           </p>
         ) : (
           <div className="h-56 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data.weeksData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                <XAxis
-                  dataKey="week"
-                  tick={{ fontSize: 12, fill: "#9ca3af" }}
-                />
-                <YAxis
-                  allowDecimals={false}
-                  tick={{ fontSize: 12, fill: "#9ca3af" }}
-                />
-                <Tooltip
-                  cursor={{ fill: "#f9fafb" }}
-                  contentStyle={{
-                    border: "1px solid #e5e7eb",
-                    borderRadius: "0.75rem",
-                  }}
-                />
-                <Bar dataKey="count" fill={brandColor} radius={[6, 6, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+            <Suspense fallback={<ChartSpinner />}>
+              <WorkoutsPerWeekChart data={data.weeksData} color={brandColor} />
+            </Suspense>
           </div>
         )}
       </div>
@@ -134,31 +125,9 @@ export default function AnalyticsDashboard() {
             {data.topExerciseName} - best set per session
           </p>
           <div className="h-56 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={data.strengthTrend}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                <XAxis
-                  dataKey="date"
-                  tick={{ fontSize: 12, fill: "#9ca3af" }}
-                />
-                <YAxis tick={{ fontSize: 12, fill: "#9ca3af" }} />
-                <Tooltip
-                  cursor={{ stroke: "#e5e7eb", strokeWidth: 1 }}
-                  contentStyle={{
-                    border: "1px solid #e5e7eb",
-                    borderRadius: "0.75rem",
-                  }}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="weight"
-                  stroke={brandColor}
-                  strokeWidth={2}
-                  dot={{ r: 3 }}
-                  activeDot={{ r: 5 }}
-                />
-              </LineChart>
-            </ResponsiveContainer>
+            <Suspense fallback={<ChartSpinner />}>
+              <StrengthTrendChart data={data.strengthTrend} color={brandColor} />
+            </Suspense>
           </div>
         </div>
       )}
