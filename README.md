@@ -37,7 +37,7 @@ Open http://localhost:3000, or http://elite.localhost:3000 for a gym called "eli
 
 For the database, run the files in `supabase/migrations/` in the Supabase SQL editor, in number order, then `supabase/seed.sql` for two sample gyms.
 
-Database files 7 to 9 are missing at the moment. Without them, a new setup has no tables for saved exercises and workout templates.
+Database files 7 to 9 are missing at the moment. Without them, a new setup can't save workouts, saved exercises or workout templates.
 
 Checks: `pnpm test`, `pnpm lint`, `pnpm type-check` and `pnpm build`.
 
