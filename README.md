@@ -25,7 +25,7 @@ Next.js, React, TypeScript, Tailwind CSS, Supabase, OpenAI, Recharts, Turborepo 
 
 ## Run it
 
-Needs Node.js 20 or newer, pnpm 9 and a Supabase project.
+Needs Node.js 20.9 or newer, pnpm 9 and a Supabase project.
 
 ```bash
 pnpm install
