@@ -41,6 +41,14 @@ Database files 7 to 9 are missing at the moment. Without them, a new setup can't
 
 Checks: `pnpm test`, `pnpm lint`, `pnpm type-check` and `pnpm build`.
 
+## Who can see what
+
+Members can only read and change their own workouts and AI reports. They share only their name and totals, on their own gym's leaderboard. These rules are in the database, in `supabase/migrations/0010_access_rules.sql`.
+
+To check them yourself, start Docker and run `pnpm test:rules`. It attacks a local test database as a member of one of two gyms.
+
+Sign-up is open: anyone can join any gym with a new account.
+
 <details>
 <summary>Settings and gym addresses</summary>
 
