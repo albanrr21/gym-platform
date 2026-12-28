@@ -7,6 +7,7 @@ import { validatePublicEnv } from "@/lib/env";
 import { ToastProvider } from "@/components/ui/Toast";
 import { getGym } from "@/lib/gym/getGym";
 import { getGymTheme } from "@/lib/gym/theme";
+import { geist, geistMono } from "@/lib/fonts";
 
 export const metadata: Metadata = {
   title: "Gym Platform",
@@ -25,6 +26,7 @@ export default async function RootLayout({
   return (
     <html
       lang="en"
+      className={`${geist.variable} ${geistMono.variable}`}
       style={
         {
           "--background": theme.background,
